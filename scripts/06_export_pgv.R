@@ -1,22 +1,28 @@
 # Export one sample into a pgv checkout: JaBbA graph with event annotations, walks, coverage,
 # and a second graph track with every input svaba junction (used by JaBbA or not).
-#   Rscript 06_export_pgv.R <id> <jabba_out_dir> <coverage> <all.vcf> <kept.vcf> <pgv_dir> [description]
+#   Rscript 06_export_pgv.R <id> <jabba_out_dir> <coverage> <all> <kept> <pgv_dir> [description] [ref]
 # <coverage>  the file given to JaBbA (svaba .jabba.cov.txt.gz, or an .rds GRanges with `ratio`)
-# <all.vcf>   junctions before the blacklist step (<stem>.min10kb.vcf)
-# <kept.vcf>  junctions given to JaBbA (<stem>.min10kb.nobl.vcf)
-# Run 04_events.R and 05_walks.R on <jabba_out_dir> first. hg19/b37 only.
+# <all>       junctions before the blacklist step (<stem>.min10kb.vcf or .bps.txt.gz)
+# <kept>      junctions given to JaBbA (<stem>.min10kb.nobl.vcf or .bps.txt.gz)
+# [ref]       pgv genome: hg19 (default) or hg38. JaBbA drops "chr" from contig names, so the
+#             plain sets are the right ones; the gene track is public/genes/<ref>.arrow.
+# Run 04_events.R and 05_walks.R on <jabba_out_dir> first.
 suppressMessages({library(gGnome); library(gUtils); library(data.table); library(GenomicRanges); library(jsonlite)})
-## gUtils needs genome boundaries to subset walks by chromosome name
-Sys.setenv(DEFAULT_GENOME = system.file("extdata", "human_g1k_v37.chrom.sizes", package = "JaBbA"))
 a <- commandArgs(TRUE)
 ID <- a[1]; J <- normalizePath(a[2]); covf <- normalizePath(a[3]); allvcf <- normalizePath(a[4]); keptvcf <- normalizePath(a[5])
 outdir <- normalizePath(a[6])
 descr <- if (length(a) > 6) a[7] else "svaba + JaBbA"
+ref <- if (length(a) > 7) a[8] else "hg19"
+## gUtils needs genome boundaries to subset walks by chromosome name: take them from the graph
+sl <- seqlengths(readRDS(file.path(J, "events.gg.rds"))$nodes$gr)
+cs <- tempfile(fileext = ".chrom.sizes"); write.table(data.frame(names(sl), sl), cs, sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE)
+Sys.setenv(DEFAULT_GENOME = cs)
 ddir <- file.path(outdir, "public/data", ID)
-## pgv() wants the coverage as an rds GRanges
-if (!grepl("\\.rds$", covf)) {
-  cv <- gUtils::dt2gr(data.table::fread(covf)); covf <- file.path(J, "coverage.rds"); saveRDS(cv, covf)
-}
+## pgv() wants the coverage as an rds GRanges, with the graph's contig names (no "chr")
+cv <- if (grepl("\\.rds$", covf)) readRDS(covf) else gUtils::dt2gr(data.table::fread(covf))
+cv <- GRanges(sub("^chr", "", as.character(seqnames(cv))), ranges(cv), ratio = cv$ratio)
+cv <- cv[as.character(seqnames(cv)) %in% names(sl)]
+covf <- file.path(J, "coverage.pgv.rds"); saveRDS(cv, covf)
 events <- c("simple", "bfb", "chromoplexy", "chromothripsis", "del", "dm", "cpxdm", "dup", "pyrgo", "rigma", "tic", "tyfonas")
 
 dat <- data.table(sample = ID, participant = ID,
@@ -28,21 +34,24 @@ if (file.exists(mf)) { d0 <- fromJSON(mf, simplifyVector = FALSE); d0[[ID]] <- N
   if (length(d0)) write(toJSON(d0, auto_unbox = TRUE, pretty = TRUE, null = "null"), mf) else unlink(mf) }
 ## pgv() sets up genes, coverage (arrow) and the manifest; walks are skipped here because its
 ## wrapper drops every walk when the BAM header carries unplaced contigs (GL000...)
-pgv(dat, outdir = outdir, ref = "hg19", cov.field = "ratio", annotation = events, gw.col = NA,
+pgv(dat, outdir = outdir, ref = ref, cov.field = "ratio", annotation = events, gw.col = NA,
     append = TRUE, overwrite = TRUE, mc.cores = 4)
 
 ## rewrite the graph with a higher display cap (default 100 would flatten the ERBB2 amplicon)
 gg <- readRDS(file.path(J, "events.gg.rds"))
 gg$json(filename = file.path(ddir, paste0(ID, ".json")), maxcn = 400, annotations = events)
 
-## walks, written directly
-w <- readRDS(file.path(J, "walks.rds"))
-w$json(filename = file.path(ddir, paste0(ID, ".walks.json")), annotations = events, include.graph = FALSE)
+## walks, written directly (05_walks.R leaves no walks.rds when peel fails)
+have.walks <- file.exists(file.path(J, "walks.rds"))
+if (have.walks) {
+  w <- readRDS(file.path(J, "walks.rds"))
+  w$json(filename = file.path(ddir, paste0(ID, ".walks.json")), annotations = events, include.graph = FALSE)
+}
 
 ## all-junctions track: every svaba junction >=10kb / interchromosomal, labelled by what JaBbA did with it
 jj <- JaBbA:::read.junctions(allvcf)
 used <- readRDS(file.path(J, "events.gg.rds"))$edges[type == "ALT"]$dt$EVENT
-kept <- unique(sub(".*EVENT=([^;]+).*", "\\1", grep("^#", readLines(keptvcf), value = TRUE, invert = TRUE)))
+kept <- unique(values(JaBbA:::read.junctions(keptvcf))$EVENT)
 ev <- values(jj)$EVENT
 values(jj)$jabba <- ifelse(ev %in% used, "used", ifelse(ev %in% kept, "unused", "blacklist-filtered"))
 print(table(values(jj)$jabba))
@@ -72,25 +81,28 @@ for (f in paste0(ID, c(".json", ".junctions.json"))) {
   g <- trim(fromJSON(file.path(ddir, f), simplifyVector = FALSE))
   write(toJSON(g, auto_unbox = TRUE, null = "null", digits = NA), file.path(ddir, f))
 }
-wj <- fromJSON(file.path(ddir, paste0(ID, ".walks.json")), simplifyVector = FALSE)
-wj$walks <- Filter(function(x) all(vapply(x$iids, function(i) i$chromosome %in% ok, logical(1))), wj$walks)
-## gGnome writes the closing connection of a circular walk with sink = (last interval id + 1),
-## which does not exist and crashes pgv's walk plot: point it back at the walk's first interval
-wj$walks <- lapply(wj$walks, function(x) {
-  ids <- vapply(x$iids, function(i) as.numeric(i$iid), numeric(1))
-  x$cids <- lapply(x$cids, function(cn) {
-    for (k in c("source", "sink")) if (!is.null(cn[[k]]) && !(abs(cn[[k]]) %in% ids)) cn[[k]] <- sign(cn[[k]]) * ids[1]
-    cn })
-  x })
-write(toJSON(wj, auto_unbox = TRUE, null = "null", digits = NA), file.path(ddir, paste0(ID, ".walks.json")))
-cat("walks exported:", length(wj$walks), "\n")
+if (have.walks) {
+  wj <- fromJSON(file.path(ddir, paste0(ID, ".walks.json")), simplifyVector = FALSE)
+  wj$walks <- Filter(function(x) all(vapply(x$iids, function(i) i$chromosome %in% ok, logical(1))), wj$walks)
+  ## gGnome writes the closing connection of a circular walk with sink = (last interval id + 1),
+  ## which does not exist and crashes pgv's walk plot: point it back at the walk's first interval
+  wj$walks <- lapply(wj$walks, function(x) {
+    ids <- vapply(x$iids, function(i) as.numeric(i$iid), numeric(1))
+    x$cids <- lapply(x$cids, function(cn) {
+      for (k in c("source", "sink")) if (!is.null(cn[[k]]) && !(abs(cn[[k]]) %in% ids)) cn[[k]] <- sign(cn[[k]]) * ids[1]
+      cn })
+    x })
+  write(toJSON(wj, auto_unbox = TRUE, null = "null", digits = NA), file.path(ddir, paste0(ID, ".walks.json")))
+  cat("walks exported:", length(wj$walks), "\n")
+}
 
 ## manifest: drop empty entries, show coverage, add the walk and junction tracks
 d <- fromJSON(mf, simplifyVector = FALSE)
 p <- Filter(length, d[[ID]]$plots)
 for (i in seq_along(p)) if (p[[i]]$type == "scatterplot") p[[i]]$visible <- TRUE
-p[[length(p) + 1]] <- list(sample = ID, type = "walk", source = paste0(ID, ".walks.json"),
-                           title = "Walks (gGnome peel)", visible = TRUE, tag = "walk")
+if (have.walks)
+  p[[length(p) + 1]] <- list(sample = ID, type = "walk", source = paste0(ID, ".walks.json"),
+                             title = "Walks (gGnome peel)", visible = TRUE, tag = "walk")
 p[[length(p) + 1]] <- list(sample = ID, type = "genome", source = paste0(ID, ".junctions.json"),
                            title = "All svaba junctions (>=10kb or interchromosomal)", visible = TRUE)
 d[[ID]]$plots <- p
