@@ -41,20 +41,24 @@ Setup is in [INSTALL.md](INSTALL.md). Then `cp config.example.sh config.sh` and 
 # 1. junctions + coverage (HCC1954, 20 threads: about 14 min)
 scripts/01_svaba.sh $S $W/svaba -t tumor.bam [-n normal.bam]
 
-# 2. junctions for JaBbA: >= 10 kb or interchromosomal, neither end in the coverage blacklist
-Rscript scripts/02_filter_junctions.R $W/svaba/$S.sv.bnd.vcf
+# 2. coverage for JaBbA: primary chromosomes, stray bins in low-data regions blanked.
+#    Also writes $S.cov.lowdata.bed (blacklist + low-data windows) for the junction filter.
+Rscript scripts/mask_coverage.R $W/svaba/$S.jabba.cov.txt.gz $W/svaba/$S.cov.rds
+#    junctions for JaBbA: >= 10 kb or interchromosomal, neither end in those regions
+Rscript scripts/02_filter_junctions.R $W/svaba/$S.sv.bnd.vcf --blacklist $W/svaba/$S.cov.lowdata.bed
 
 # 3. JaBbA (about 12 min; most of it is segmentation)
 PURITY=1 PLOIDY=4.5 scripts/03_jabba.sh $S $W/svaba/$S.sv.bnd.min10kb.nobl.vcf \
-    $W/svaba/$S.jabba.cov.txt.gz $W/jabba
+    $W/svaba/$S.cov.rds $W/jabba
 
-# 4-5. complex events, then walks
+# 4-5. complex events, then walks; then which segments have coverage data behind them
 source config.sh
 Rscript scripts/04_events.R $W/jabba
 Rscript scripts/05_walks.R  $W/jabba
+Rscript scripts/node_support.R $W/jabba $W/svaba/$S.cov.rds
 
 # 6. write the sample into the pgv checkout
-Rscript scripts/06_export_pgv.R $S $W/jabba $W/svaba/$S.jabba.cov.txt.gz \
+Rscript scripts/06_export_pgv.R $S $W/jabba $W/svaba/$S.cov.rds \
     $W/svaba/$S.sv.bnd.min10kb.vcf $W/svaba/$S.sv.bnd.min10kb.nobl.vcf $PGV_DIR "free-text description"
 
 # 7. look at it
@@ -73,11 +77,12 @@ No VCF is needed: JaBbA (through walaj/gGnome) reads svaba's breakpoint tables d
 ```bash
 # coverage written by svaba before commit 58850ec: redo its GC correction first
 svaba jabba-cov -i $S.t002.jabba.cov.txt.gz -o new.$S.t002.jabba.cov.txt.gz
-# a run not limited to chr1-22,X,Y: drop the other contigs
-Rscript scripts/primary_coverage.R new.$S.t002.jabba.cov.txt.gz $S.t002.cov.rds
+# primary chromosomes only, low-data regions blanked (hg38 blacklist; see below)
+Rscript scripts/mask_coverage.R new.$S.t002.jabba.cov.txt.gz $S.t002.cov.rds \
+    --blacklist resources/hg38.blacklist.coverage.bed
 # junctions seen in this tumor (>= 2 supporting reads), >= 10 kb or interchromosomal
 Rscript scripts/02_filter_junctions.R $S.bps.sorted.dedup.pass.somatic.txt.gz --sample t002 \
-    --blacklist resources/hg38.blacklist.coverage.bed
+    --blacklist $S.t002.cov.lowdata.bed
 # -> $S.t002.min10kb.nobl.bps.txt.gz, which goes to 03_jabba.sh as the junctions
 ```
 
@@ -85,7 +90,7 @@ Rscript scripts/02_filter_junctions.R $S.bps.sorted.dedup.pass.somatic.txt.gz --
 
 JaBbA ships no hg38 coverage blacklist. `resources/hg38.blacklist.coverage.bed` is svaba's
 high-signal blacklist (`tracks/hg38.blacklist.sorted.bed`, primary chromosomes); pass it to
-step 2 with `--blacklist` and to step 3 as `BLACKLIST=...`. In step 6 give `hg38` as the
+`mask_coverage.R` with `--blacklist` and to step 3 as `BLACKLIST=...`. In step 6 give `hg38` as the
 last argument (after the description) and put pgv's `hg38.arrow` gene track in
 `public/genes/`.
 
@@ -108,13 +113,18 @@ output directory. The junction VCF from step 1 is the joint call set.
   has been wrong on every sample tried: HCC1954, and four patient tumors it called 100%
   pure with a flat genome. Set `PURITY` and `PLOIDY` from the coverage levels or another
   caller, and distrust a fit where almost no junctions are used.
-- **Segments with almost no coverage data** (pericentromeres, acrocentric short arms) are
-  unconstrained, and JaBbA can give them absurd copy numbers (127 on chr16 in one HCC1954
-  run). Check the largest copy numbers against the coverage before believing them.
-- **`EPGAP=0.01`** (the default in `03_jabba.sh`). At JaBbA's default of 1e-5 the Gurobi
-  search grew until the machine killed it after about 70 minutes; at 1% the solve takes
-  about 90 seconds.
-- **Blacklist filtering in step 2 is not optional.** Without it, segments in blacklisted
+- **Segments with almost no coverage data** (pericentromeres, acrocentric short arms).
+  After the blacklist, the few bins left there sit on satellite repeats with many times the
+  normal depth. JaBbA fits those bins and the empty segment beside them inherits the value:
+  an 18 Mb chr16 segment of HCC1954 came out at 127 copies because of 40 bins at its edge.
+  `mask_coverage.R` blanks every 1 Mb window with under half its bins usable and 100 kb
+  either side of each such stretch; on HCC1954 that segment then came out at 6. It is a
+  heuristic tested on one sample: it also moved about 5% of the genome by one copy, in
+  regions with good data, and it did not fix a chr14 short-arm segment that has real bins at
+  twice normal depth. `node_support.R` reports which segments have no data behind their copy
+  number, masked or not, and the viewer labels them "LOW DATA". Do not read a copy number
+  off a flagged segment.
+- **Junction filtering against the blacklist in step 2 is not optional.** Without it, segments in blacklisted
   regions ran to copy number 1000.
 - **Breakend VCF.** JaBbA cannot read svaba's default symbolic alleles; step 1 converts
   with `svaba tovcf --always-bnd`.

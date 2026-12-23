@@ -6,7 +6,8 @@
 # <kept>      junctions given to JaBbA (<stem>.min10kb.nobl.vcf or .bps.txt.gz)
 # [ref]       pgv genome: hg19 (default) or hg38. JaBbA drops "chr" from contig names, so the
 #             plain sets are the right ones; the gene track is public/genes/<ref>.arrow.
-# Run 04_events.R and 05_walks.R on <jabba_out_dir> first.
+# Run 04_events.R and 05_walks.R on <jabba_out_dir> first, and node_support.R to have
+# segments without coverage data labelled.
 suppressMessages({library(gGnome); library(gUtils); library(data.table); library(GenomicRanges); library(jsonlite)})
 a <- commandArgs(TRUE)
 ID <- a[1]; J <- normalizePath(a[2]); covf <- normalizePath(a[3]); allvcf <- normalizePath(a[4]); keptvcf <- normalizePath(a[5])
@@ -77,8 +78,17 @@ trim <- function(g) {
   g$connections <- Filter(function(cn) all(abs(c(cn$source, cn$sink)) %in% ids), g$connections)
   g
 }
+## nodes whose copy number was not measured (node_support.R), labelled in the graph track
+low <- if (file.exists(file.path(J, "node.support.tsv"))) fread(file.path(J, "node.support.tsv"))[lowdata == TRUE]$node.id else integer()
 for (f in paste0(ID, c(".json", ".junctions.json"))) {
   g <- trim(fromJSON(file.path(ddir, f), simplifyVector = FALSE))
+  if (f == paste0(ID, ".json") && length(low))
+    g$intervals <- lapply(g$intervals, function(i) {
+      if (as.numeric(i$iid) %in% low) {
+        i$title <- paste0(i$title, " | LOW DATA: copy number not measured, carried from neighbours")
+        i$annotation <- paste(c(if (nzchar(i$annotation)) i$annotation, "lowdata"), collapse = "|")
+      }
+      i })
   write(toJSON(g, auto_unbox = TRUE, null = "null", digits = NA), file.path(ddir, f))
 }
 if (have.walks) {
