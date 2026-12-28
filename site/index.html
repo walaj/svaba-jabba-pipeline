@@ -94,7 +94,7 @@ async function sample(id, tab) {
   let body = "";
   if (tab === "graph") {
     const u = L.pgv + (onBucket || /^https?:\/\/storage\.googleapis\.com/.test(L.pgv) ? "#" : "?") + "file=" + encodeURIComponent(s.pgv_id);
-    body = `<p class="open"><a href="${u}" target="_blank" rel="noopener">Open the genome graph in its own tab</a> &middot; mark genes with the box in the chromosome bar</p><iframe src="${u}" title="pgv genome graph"></iframe>`;
+    body = `<p class="open"><a href="${u}" target="_blank" rel="noopener">Open the genome graph in its own tab</a> &middot; mark genes with the box in the chromosome bar &middot; red: junctions JaBbA used; purple dashed: junctions rescued at a loose end</p><iframe src="${u}" title="pgv genome graph"></iframe>`;
   } else if (tab === "purity") {
     const tot = (s.cn_share || []).reduce((a, c) => a + c.mb, 0) || 1;
     const col = (c) => CN[Math.min(c, CN.length - 1)];

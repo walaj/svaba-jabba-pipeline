@@ -6,6 +6,7 @@
 # <kept>      junctions given to JaBbA (<stem>.min10kb.nobl.vcf or .bps.txt.gz)
 # [ref]       pgv genome: hg19 (default) or hg38. JaBbA drops "chr" from contig names, so the
 #             plain sets are the right ones; the gene track is public/genes/<ref>.arrow.
+# Junctions JaBbA rescued at loose ends (in the graph but not in <kept>) are drawn purple and dashed.
 # Run 04_events.R and 05_walks.R on <jabba_out_dir> first, and node_support.R to have
 # segments without coverage data labelled.
 suppressMessages({library(gGnome); library(gUtils); library(data.table); library(GenomicRanges); library(jsonlite)})
@@ -80,8 +81,22 @@ trim <- function(g) {
 }
 ## nodes whose copy number was not measured (node_support.R), labelled in the graph track
 low <- if (file.exists(file.path(J, "node.support.tsv"))) fread(file.path(J, "node.support.tsv"))[lowdata == TRUE]$node.id else integer()
+## junctions in the graph that were not in the set given to JaBbA came in through its loose-end
+## rescue (--j.supp): drawn purple, with svaba's own filter verdict in the label
+ae <- readRDS(file.path(J, "events.gg.rds"))$edges$dt[type == "ALT"]
+resc <- ae[!is.na(EVENT) & !EVENT %in% kept]
+cat("rescued junctions in the graph:", nrow(resc), "\n")
 for (f in paste0(ID, c(".json", ".junctions.json"))) {
   g <- trim(fromJSON(file.path(ddir, f), simplifyVector = FALSE))
+  if (f == paste0(ID, ".json") && nrow(resc))
+    g$connections <- lapply(g$connections, function(cn) {
+      k <- match(cn$cid, resc$edge.id)
+      if (identical(cn$type, "ALT") && !is.na(k)) {
+        cn$color <- "#a21caf"; cn$strokeWidth <- 2.2; cn$dash <- c(7, 3)   # dashed too: purple alone is lost on a purple chromosome
+        cn$title <- paste0(cn$title, " | RESCUED at a loose end (svaba filter: ", resc$FILTER[k], ")")
+        cn$annotation <- paste(c(if (length(cn$annotation) && nzchar(cn$annotation)) cn$annotation, "rescued"), collapse = "|")
+      }
+      cn })
   if (f == paste0(ID, ".json") && length(low))
     g$intervals <- lapply(g$intervals, function(i) {
       if (as.numeric(i$iid) %in% low) {
