@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SV browser</title>
+<style>
+:root { --bg:#f6f7f9; --card:#fff; --ink:#1f2a44; --muted:#667085; --line:#e2e5ea; --accent:#c2410c; --blue:#1d4ed8; --warn:#fff4e5; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12151b; --card:#1b2029; --ink:#e6e9ef; --muted:#9aa4b2; --line:#2c3340; --accent:#fb923c; --blue:#7aa2ff; --warn:#3a2a12; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+header { display:flex; flex-wrap:wrap; gap:8px 20px; align-items:baseline; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+header h1 { font-size:18px; margin:0; } header h1 a { color:inherit; text-decoration:none; }
+header .sub { color:var(--muted); font-size:13px; }
+header select { font:inherit; padding:3px 6px; margin-left:auto; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:6px; }
+main { padding:16px 20px 40px; }
+a { color:var(--blue); }
+table { border-collapse:collapse; width:100%; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+th, td { text-align:left; padding:8px 12px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); font-weight:600; }
+tr:last-child td { border-bottom:0; } td.num, th.num { text-align:right; }
+.scroll { overflow-x:auto; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin:0 0 14px; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+.tile .k { font-size:12px; color:var(--muted); } .tile .v { font-size:22px; font-weight:650; font-variant-numeric:tabular-nums; } .tile .n { font-size:12px; color:var(--muted); }
+.tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid var(--line); margin-bottom:14px; }
+.tabs button { font:inherit; color:var(--muted); background:none; border:0; border-bottom:2px solid transparent; padding:8px 12px; cursor:pointer; }
+.tabs button.on { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:14px; }
+.card h3 { margin:0 0 4px; font-size:15px; } .card p { margin:4px 0 10px; color:var(--muted); font-size:13.5px; max-width:95ch; }
+img.plot { width:100%; max-width:100%; height:auto; background:#fff; border-radius:6px; border:1px solid var(--line); }
+.two { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap:14px; }
+iframe { width:100%; height:calc(100vh - 150px); min-height:640px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.note { background:var(--warn); border:1px solid var(--line); border-radius:8px; padding:8px 12px; font-size:13.5px; margin-bottom:14px; }
+.bar { display:flex; height:16px; border-radius:4px; overflow:hidden; margin:6px 0 4px; } .bar span { display:block; }
+.legend { font-size:12px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 12px; } .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; }
+.open { font-size:13px; margin:0 0 8px; }
+@media (max-width:600px) { main, header { padding-left:16px; padding-right:16px; } th, td { padding:6px 8px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="#">SV browser</a></h1>
+  <span class="sub">svaba junctions and coverage &rarr; JaBbA copy number graph &rarr; pgv</span>
+  <select id="pick" aria-label="Sample"></select>
+</header>
+<main id="main">Loading&hellip;</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const f2 = (x) => (x == null ? "–" : Number(x).toFixed(2));
+// buckets refuse unknown query parameters, so state lives after "#"; pgv reads "?" elsewhere
+const onBucket = /storage\.googleapis\.com$/.test(location.hostname);
+let L = null;
+const state = () => Object.fromEntries(new URLSearchParams(location.hash.replace(/^#/, "")));
+const go = (o) => { location.hash = new URLSearchParams(o).toString(); };
+const TABS = [["graph", "Genome graph"], ["purity", "Purity & ploidy"], ["jabba", "JaBbA plots"], ["junctions", "Junctions"], ["files", "Files"]];
+const CN = ["#3b4cc0", "#7b9ff9", "#c9d7f0", "#f2cbb7", "#ee8468", "#d6453d", "#b40426", "#7a0019"]; // 0, 1, 2 ... 7+
+
+async function boot() {
+  try { L = await (await fetch("samples.json", { cache: "no-store" })).json(); }
+  catch (e) { $("#main").textContent = "samples.json not found: run scripts/08_site.R for at least one sample."; return; }
+  $("#pick").innerHTML = '<option value="">All samples</option>' + L.samples.map((s) => `<option>${esc(s.id)}</option>`).join("");
+  $("#pick").onchange = (e) => go(e.target.value ? { s: e.target.value } : {});
+  window.onhashchange = render; render();
+}
+function render() {
+  const st = state(); $("#pick").value = st.s || "";
+  if (!st.s) return list();
+  sample(st.s, st.tab || "graph");
+}
+function list() {
+  $("#main").innerHTML = `<div class="scroll"><table><thead><tr><th>Sample</th><th>Description</th><th>Genome</th><th class="num">Purity</th><th class="num">Ploidy</th>
+    <th class="num">Junctions used</th><th class="num">Loose ends</th><th>Updated</th></tr></thead><tbody>` +
+    L.samples.map((s) => `<tr><td><a href="#s=${encodeURIComponent(s.id)}"><b>${esc(s.id)}</b></a></td><td>${esc(s.description)}</td><td>${esc(s.reference)}</td>
+      <td class="num">${f2(s.purity)}</td><td class="num">${f2(s.ploidy)}</td><td class="num">${s.junctions_used} of ${s.junctions_in}</td>
+      <td class="num">${s.loose_ends}</td><td>${esc(s.updated)}</td></tr>`).join("") + "</tbody></table></div>";
+}
+async function sample(id, tab) {
+  const dir = "data/" + encodeURIComponent(id) + "/";
+  let s; try { s = await (await fetch(dir + "summary.json", { cache: "no-store" })).json(); }
+  catch (e) { $("#main").textContent = "No such sample: " + id; return; }
+  const F = s.files || {}, fit = s.fit;
+  const ev = (s.events || []).map((e) => `${e.N} ${esc(e.type)}`).join(", ") || "none called";
+  const differs = fit && (Math.abs(fit.best_purity - s.purity) > 0.02 || Math.abs(fit.best_ploidy - s.ploidy) > 0.15);
+  const tiles = `<div class="tiles">
+    <div class="tile"><div class="k">Purity</div><div class="v">${f2(s.purity)}</div><div class="n">${esc(s.purity_ploidy_source)}</div></div>
+    <div class="tile"><div class="k">Ploidy</div><div class="v">${f2(s.ploidy)}</div><div class="n">highest copy number ${s.max_cn}</div></div>
+    <div class="tile"><div class="k">Junctions used</div><div class="v">${s.junctions_used}</div><div class="n">of ${s.junctions_in} given to JaBbA</div></div>
+    <div class="tile"><div class="k">Loose ends</div><div class="v">${s.loose_ends}</div><div class="n">copy changes with no junction</div></div>
+    <div class="tile"><div class="k">Complex events</div><div class="v">${(s.events || []).reduce((a, e) => a + e.N, 0)}</div><div class="n">${ev}</div></div>
+    <div class="tile"><div class="k">Low-data segments</div><div class="v">${s.lowdata_segments == null ? "–" : s.lowdata_segments}</div><div class="n">${s.lowdata_mb == null ? "" : s.lowdata_mb + " Mb; copy number not reliable"}</div></div></div>`;
+  const tabs = `<div class="tabs">${TABS.map(([k, t]) => `<button class="${k === tab ? "on" : ""}" data-t="${k}">${t}</button>`).join("")}</div>`;
+  let body = "";
+  if (tab === "graph") {
+    const u = L.pgv + (onBucket || /^https?:\/\/storage\.googleapis\.com/.test(L.pgv) ? "#" : "?") + "file=" + encodeURIComponent(s.pgv_id);
+    body = `<p class="open"><a href="${u}" target="_blank" rel="noopener">Open the genome graph in its own tab</a> &middot; mark genes with the box in the chromosome bar</p><iframe src="${u}" title="pgv genome graph"></iframe>`;
+  } else if (tab === "purity") {
+    const tot = (s.cn_share || []).reduce((a, c) => a + c.mb, 0) || 1;
+    const col = (c) => CN[Math.min(c, CN.length - 1)];
+    const share = (s.cn_share || []).length ? `<div class="card"><h3>Genome by copy number</h3><div class="bar">${s.cn_share.map((c) => `<span title="${c.cn} copies: ${c.mb} Mb" style="width:${100 * c.mb / tot}%;background:${col(c.cn)}"></span>`).join("")}</div>
+      <div class="legend">${s.cn_share.filter((c) => c.mb / tot > 0.005).map((c) => `<span><i style="background:${col(c.cn)}"></i>${c.cn} copies ${Math.round(100 * c.mb / tot)}%</span>`).join("")}</div></div>` : "";
+    body = (differs ? `<div class="note"><b>Check this fit.</b> JaBbA chose purity ${f2(s.purity)}, ploidy ${f2(s.ploidy)}. An independent score of the same segments is best at purity ${f2(fit.best_purity)}, ploidy ${f2(fit.best_ploidy)} (score ${fit.best_distance} against ${fit.jabba_distance}; lower is better). Compare the two panels of the depth-levels plot. The score leans towards high ploidy when segments are noisy, so take it as a reason to look, not a verdict.</div>` : "") + share +
+      (F.levels ? `<div class="card"><h3>Depth levels</h3><p>Each bar is the amount of genome in segments at that depth. If purity and ploidy are right, the peaks sit on the dashed lines, which mark the depth expected for 0, 1, 2 &hellip; copies. Segments of at least 1 Mb.</p><img class="plot" src="${dir + F.levels}" alt="Depth levels against expected copy-number levels"></div>` : "") +
+      `<div class="two">` +
+      (F.alleles ? `<div class="card"><h3>Depth against allele balance</h3><p>One dot per segment. Circles are where a segment with a whole number of major and minor copies should fall at JaBbA's purity and ploidy. 0.5 means both parental copies are equally present.</p><img class="plot" src="${dir + F.alleles}" alt="Segment depth ratio against minor-allele fraction"></div>` : "") +
+      (F.surface ? `<div class="card"><h3>Fit surface</h3><p>How well each purity and ploidy explains the segments' depth and allele balance together (${fit.segments} segments, ${fit.mb} Mb). Dark bands that run on are solutions the data cannot tell apart. This score is this site's own check, not JaBbA's or Sequenza's likelihood.</p><img class="plot" src="${dir + F.surface}" alt="Purity and ploidy fit surface"></div>` : "") +
+      `</div>` + (F.alleles ? "" : `<div class="note">No hets file was given for this sample, so there is no allele plot or fit surface.</div>`) +
+      (F.ppfit ? `<div class="card"><h3>JaBbA's own purity / ploidy plot</h3><p>Histogram of segment intensity with the copy-number grid JaBbA settled on (file <code>karyograph.rds.ppfit.png</code>).</p><img class="plot" src="${dir + F.ppfit}" alt="JaBbA purity ploidy fit" style="max-width:min(100%,760px)"></div>` : "");
+  } else if (tab === "jabba") {
+    const pg = (c, a, b) => L.pgv + (onBucket || /^https?:\/\/storage\.googleapis\.com/.test(L.pgv) ? "#" : "?") + "file=" + encodeURIComponent(s.pgv_id) + "&location=" + encodeURIComponent(`${c}:${a}-${c}:${b}`);
+    const num = (x) => Number(x).toLocaleString("en-US");
+    const fp = s.focus_plots || [], cp = s.chr_plots || [];
+    const tracks = `Tracks, top to bottom: junctions (red used, gray not used), JaBbA copy number, coverage as copies, copies of each parental allele (red higher, blue lower), read counts of each allele at het SNPs.`;
+    body = `<p class="open">Jump to: <a href="#" data-j="g">whole genome</a> &middot; <a href="#" data-j="f">focus regions (${fp.length})</a> &middot; <a href="#" data-j="c">by chromosome (${cp.length})</a></p>` +
+      (F.graph ? `<div class="card" id="j-g"><h3>Fitted graph, whole genome</h3><p>JaBbA's final model, drawn the way JaBbA draws <code>jabba.simple.png</code>. ${tracks}</p><img class="plot" src="${dir + F.graph}" alt="JaBbA fitted graph"></div>` : "") +
+      (F.inputdata ? `<div class="card"><h3>Input data</h3><p>Coverage and junctions as JaBbA read them, before fitting (<code>karyograph.rds.inputdata.png</code>).</p><img class="plot" src="${dir + F.inputdata}" alt="JaBbA input data" style="max-width:min(100%,900px)"></div>` : "") +
+      (F.varmean ? `<div class="card"><h3>Noise model</h3><p>How segment variance grows with mean depth, which sets how much JaBbA trusts each segment. <a href="${dir + F.varmean}" target="_blank" rel="noopener">Open var.mean.loess.pdf</a></p></div>` : "") +
+      `<h3 id="j-f" style="margin:22px 0 4px">Focus regions</h3><p style="color:var(--muted);font-size:13.5px;margin:0 0 10px;max-width:95ch">${fp.length ? `The ${fp.length} most active regions: amplified to at least ${s.focus_amp_cut} copies, or with four or more ends of used junctions close together. Most amplified and most rearranged first. Each picture has its own copy-number scale.` : "No region is amplified or junction-rich enough to single out."}</p>` +
+      fp.map((f, i) => `<div class="card"><h3>${i + 1}. chr${esc(f.chr)}:${num(f.start)}-${num(f.end)}</h3><p>${((f.end - f.start) / 1e6).toFixed(2)} Mb &middot; highest copy number ${f.max_cn}${f.amplified ? " (amplified)" : ""} &middot; ${f.junction_ends} junction ends &middot; <a href="${pg(f.chr, f.start, f.end)}" target="_blank" rel="noopener">open in the genome graph</a></p><img class="plot" loading="lazy" src="${dir + f.file}" alt="Focus region chr${esc(f.chr)}:${f.start}-${f.end}"></div>`).join("") +
+      `<h3 id="j-c" style="margin:22px 0 10px">By chromosome</h3>` +
+      cp.map((c) => `<div class="card"><h3>Chromosome ${esc(c.chr)}</h3><img class="plot" loading="lazy" src="${dir + c.file}" alt="Chromosome ${esc(c.chr)}"></div>`).join("");
+  } else if (tab === "junctions") {
+    if (F.bps) { const u = "svaba/bps_explorer.html#bps=" + encodeURIComponent("../" + dir + F.bps);
+      body = `<p class="open"><a href="${u}" target="_blank" rel="noopener">Open svaba's breakpoint explorer in its own tab</a> &middot; ${esc(F.bps)}</p><iframe src="${u}" title="svaba breakpoint explorer"></iframe>`;
+    } else body = `<div class="note">No svaba breakpoint table was given for this sample.</div>`;
+  } else {
+    const rows = [["segments", "Segments: copy number, depth ratio, allele fraction"], ["seg", "JaBbA segments (.seg)"], ["cnv", "JaBbA copy number VCF"], ["junctions", "JaBbA junctions with fitted copy number"], ["bps", "svaba breakpoint table"], ["varmean", "JaBbA variance model (PDF)"]];
+    body = `<div class="scroll"><table><thead><tr><th>File</th><th>What it is</th></tr></thead><tbody>` + rows.filter(([k]) => F[k]).map(([k, t]) => `<tr><td><a href="${dir + F[k]}" download>${esc(F[k])}</a></td><td>${t}</td></tr>`).join("") +
+      `<tr><td><a href="${dir}summary.json">summary.json</a></td><td>The numbers on this page</td></tr></tbody></table></div>`;
+  }
+  $("#main").innerHTML = `<h2 style="margin:0 0 2px">${esc(s.id)}</h2><div style="color:var(--muted);margin-bottom:12px">${esc(s.description)} &middot; ${esc(s.reference)} &middot; updated ${esc(s.updated)}</div>` + tiles + tabs + body;
+  document.querySelectorAll("[data-j]").forEach((x) => (x.onclick = (e) => { e.preventDefault(); const t = document.getElementById("j-" + x.dataset.j); if (t) t.scrollIntoView({ behavior: "smooth" }); }));
+  document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => go({ s: id, tab: b.dataset.t })));
+}
+boot();
+</script>
+</body>
+</html>
