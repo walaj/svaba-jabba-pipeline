@@ -7,14 +7,16 @@ walks, and [pgv](https://github.com/walaj/pgv) shows the result in a browser.
 
 ```
 BAM ──svaba run --jabba──> junctions (.sv.bnd.vcf) + coverage (.jabba.cov.txt.gz)
-        │
+        │                   + allele counts (.jabba.hets.txt.gz) when there is a normal
         ├─ 02 filter junctions (size, coverage blacklist)
         ├─ 03 JaBbA                -> jabba.simple.gg.rds  (graph with integer copy number)
         ├─ 04 events, 05 walks     -> events.gg.rds, walks.rds
-        └─ 06 export, 07 pgv       -> static site, local or in a bucket
+        ├─ 06 export, 07 pgv       -> genome graph viewer, local or in a bucket
+        └─ 08 site                 -> SV browser: viewer, purity/ploidy plots, JaBbA plots, breakpoints
 ```
 
-No fragCounter run is needed: `svaba run --jabba` writes the coverage JaBbA reads.
+No fragCounter or hetpileups run is needed: `svaba run --jabba` writes the coverage JaBbA
+reads, and `--jabba-hets` the allele counts.
 
 ## Source repositories
 
@@ -23,10 +25,10 @@ from and to change:
 
 | Tool | Repository | Branch | Tested commit | What the branch adds to upstream |
 |---|---|---|---|---|
-| svaba | [walaj/svaba](https://github.com/walaj/svaba) | `master` | `58850ec` | `--jabba`, `--jabba-map`, `jabba-cov` |
-| JaBbA | [walaj/JaBbA](https://github.com/walaj/JaBbA) (fork of mskilab-org) | `svaba-jabba` | `9b8d94d` | purity/ploidy check that crashed on R >= 4.2 |
-| gGnome | [walaj/gGnome](https://github.com/walaj/gGnome) (fork of mskilab-org) | `svaba-jabba` | `f65764b` | reads svaba breakpoint tables as junctions; Gurobi fallback when built without CPLEX (walks, maxflow); coverage export NA check |
-| pgv | [walaj/pgv](https://github.com/walaj/pgv) (fork of mskilab-org) | `svaba-jabba` | `7c14926` | viewer state kept after `#` so it works from a storage bucket; hover crash guard |
+| svaba | [walaj/svaba](https://github.com/walaj/svaba) | `master` | `c632bfb` | `--jabba`, `--jabba-map`, `jabba-cov`, `--jabba-hets`, `jabba-hets` |
+| JaBbA | [walaj/JaBbA](https://github.com/walaj/JaBbA) (fork of mskilab-org) | `svaba-jabba` | `d31c97a` | purity/ploidy check that crashed on R >= 4.2; allele-fraction fix in the hets-based purity/ploidy fit; summary plots limited to chromosomes 1-22, X, Y; supplementary svaba junctions read with their filtered calls |
+| gGnome | [walaj/gGnome](https://github.com/walaj/gGnome) (fork of mskilab-org) | `svaba-jabba` | `2d878cc` | reads svaba breakpoint tables as junctions (`pass.only = FALSE` for the filtered calls too); Gurobi fallback when built without CPLEX (walks, maxflow); coverage export NA check |
+| pgv | [walaj/pgv](https://github.com/walaj/pgv) (fork of mskilab-org) | `svaba-jabba` | `15dd50f` | viewer state kept after `#` so it works from a storage bucket; hover crash guard; remove and reset genome windows; mark chosen genes or a cancer gene set |
 
 The gGnome branch starts from upstream commit `844c35a`, not upstream's tip: that is the
 version this pipeline was tested with.
@@ -69,6 +71,70 @@ scripts/07_pgv.sh publish gs://my-bucket/pgv  # https://storage.googleapis.com/m
 pgv is a static site with no server side, so the published copy works from any machine.
 The bucket path must be publicly readable.
 
+### With a matched normal: hets, and purity and ploidy from JaBbA
+
+Give step 1 the normal and a list of common SNPs (HapMap 3.3 is the usual one). svaba then
+also writes `$S.jabba.hets.txt.gz`, and the coverage ratio is tumor over normal:
+
+```bash
+scripts/01_svaba.sh $S $W/svaba -t tumor.bam -n normal.bam --jabba-hets hapmap_3.3.b37.vcf.gz
+# for BAMs of a run that exists already (HCC1954 tumor + normal, 12 threads: under a minute)
+svaba jabba-hets -t tumor.bam -n normal.bam -s hapmap_3.3.b37.vcf.gz -a $S -p 12
+```
+
+With a normal the junction VCF holds germline and somatic calls together. Give step 2 the
+somatic table, `$W/svaba/$S.bps.sorted.dedup.pass.somatic.txt.gz`, in place of the VCF.
+
+Then run step 3 without `PURITY` and `PLOIDY`, with the hets file (an absolute path: `jba`
+changes directory):
+
+```bash
+scripts/03_jabba.sh $S <junctions> $W/svaba/$S.cov.rds $W/jabba --hets $W/svaba/$S.jabba.hets.txt.gz
+```
+
+The log should say `Using Sequenza to estimate purity ploidy`. On HCC1954 this gave purity 1.0,
+ploidy 4.6 (hand-set from the coverage levels: 1.0, 4.5).
+
+### Rescuing junctions at loose ends
+
+A loose end is a copy-number change with no junction to explain it. Some have a junction in
+svaba's unfiltered output: on HCC1954, 26 of 62 well-supported loose ends did, 10 of them
+fold-back inversions under the 10 kb cutoff of step 2. JaBbA can take such calls as a second,
+held-back set and bring one in only where an end of it lies at a loose end of the previous
+pass, so weak calls never enter the model on their own:
+
+```bash
+Rscript scripts/supp_junctions.R $W/svaba/$S.bps.sorted.dedup.txt.gz --blacklist $W/svaba/$S.cov.lowdata.bed
+scripts/03_jabba.sh $S <junctions> $W/svaba/$S.cov.rds $W/jabba --hets ... \
+    --j.supp $W/svaba/$S.supp.bps.txt.gz --iterate 3 --rescue.window 3000
+```
+
+`supp_junctions.R` needs a normal (it keeps calls with reads in the tumor and none in the
+normal). The window is 3 kb because segment boundaries are only as sharp as the 1 kb coverage
+bins. Each pass refits, so the run takes longer.
+
+### SV browser site
+
+One static site per set of samples: the pgv graph, purity and ploidy diagnostics, JaBbA's
+pictures (whole genome, one per chromosome, and up to 50 "focus" regions that are amplified
+or junction-rich), svaba's breakpoint explorer, and the result files.
+
+```bash
+# after steps 4 to 6, once per sample; SITE is a directory next to the published pgv
+Rscript scripts/08_site.R $S $W/jabba $W/svaba/$S.cov.rds $SITE --hets $W/svaba/$S.jabba.hets.txt.gz \
+    --bps $W/svaba/$S.bps.sorted.dedup.pass.somatic.txt.gz --desc "free text" --ref hg19
+gcloud storage rsync -r --cache-control=no-cache $SITE gs://my-bucket/svbrowser
+# -> https://storage.googleapis.com/my-bucket/svbrowser/index.html
+```
+
+It expects pgv published beside it (`gs://my-bucket/pgv`; `--pgv URL` for anywhere else) and
+`SVABA` exported, to find svaba's `docs/bps_explorer.html`. The purity/ploidy tab shows where
+segment depths sit against the levels whole copy numbers predict, depth against allele
+balance, and a purity-by-ploidy fit surface. The surface is this pipeline's own score, not
+JaBbA's likelihood: it agrees with JaBbA on HCC1954, and it leans to high ploidy on noisy
+samples. `scripts/jabba_replot.R` redraws JaBbA's own pictures for runs made before its plots
+were limited to chromosomes 1-22, X and Y.
+
 ### Starting from an existing svaba run
 
 No VCF is needed: JaBbA (through walaj/gGnome) reads svaba's breakpoint tables directly, and
@@ -108,11 +174,13 @@ output directory. The junction VCF from step 1 is the joint call set.
   coverage in 96% of 10 kb tiles (99.5% within one copy). Without it svaba estimates
   mappability from the BAM, which was weaker (88%) and gave one runaway pericentromeric
   segment. `scripts/make_map_bedgraph.R` converts fragCounter's track.
-- **Purity and ploidy.** Without a hets file (allele counts at germline SNPs, which this
-  pipeline does not yet make) JaBbA estimates them from coverage alone, and that estimate
-  has been wrong on every sample tried: HCC1954, and four patient tumors it called 100%
-  pure with a flat genome. Set `PURITY` and `PLOIDY` from the coverage levels or another
-  caller, and distrust a fit where almost no junctions are used.
+- **Purity and ploidy.** Without a hets file JaBbA estimates them from coverage alone, and
+  that estimate called four osteosarcoma tumors 100% pure with a flat genome. With a normal,
+  make the hets file (above) and let JaBbA estimate: right on HCC1954, and plausible but
+  unconfirmed on the four tumors, where the lowest-purity one (about 10-15%) still looks
+  misfit on the depth-levels plot. Without a normal, set `PURITY` and `PLOIDY` from the
+  coverage levels or another caller. Either way, distrust a fit where almost no junctions
+  are used, and look at the purity/ploidy tab of the site.
 - **Segments with almost no coverage data** (pericentromeres, acrocentric short arms).
   After the blacklist, the few bins left there sit on satellite repeats with many times the
   normal depth. JaBbA fits those bins and the empty segment beside them inherits the value:
@@ -128,13 +196,18 @@ output directory. The junction VCF from step 1 is the joint call set.
   regions ran to copy number 1000.
 - **Breakend VCF.** JaBbA cannot read svaba's default symbolic alleles; step 1 converts
   with `svaba tovcf --always-bnd`.
+- **Junctions under 10 kb.** Step 2 drops them, fold-back inversions included, and those do
+  mark real copy-number steps. The loose-end rescue above is how they come back.
 - **Build.** Tested on hg19/b37 (HCC1954) and on hg38 (four tumors of one patient, from
   step 2 on). Steps 2 and 3 default to JaBbA's hg19 blacklist; see "hg38" above.
 
 ## Tested on
 
-HCC1954 (CCLE whole genome, tumor only, hg19; `examples/hcc1954/make_bam.sh` rebuilds the
-BAM from SRA run SRR8639161), macOS on Apple silicon, R 4.5.2, Gurobi 12.0.3, Node 16.20.2.
-Steps 2 to 6 of these scripts were run end to end on that sample, and step 1 on a 15 Mb
-region of it. Numbers are in [examples/hcc1954](examples/hcc1954). Not yet run: a real
-multi-tumor sample, a tumor/normal pair, hg38, or Linux.
+HCC1954 (CCLE whole genome, hg19; `examples/hcc1954/make_bam.sh` rebuilds the tumor BAM from
+SRA run SRR8639161), tumor only and with its matched normal HCC1954BL (25x of SRA run
+SRR28305159), macOS on Apple silicon, R 4.5.2, Gurobi 12.0.3, Node 16.20.2. All steps were
+run on the tumor/normal pair, including hets, the loose-end rescue and the site. Tumor-only
+numbers are in [examples/hcc1954](examples/hcc1954). Steps 2 to 8 were also run on four
+tumors of one osteosarcoma patient called jointly on hg38. For the tumor/normal pair the
+somatic junctions were taken from the VCF by its SOMATIC flag; the table route described
+above was used for the osteosarcoma run. Not yet run: Linux.
