@@ -7,7 +7,7 @@ Settings: `PURITY=1 PLOIDY=4.5`, `EPGAP=0.01`, 1 kb bins, mappability track from
 `map1000.rds`, junctions >= 10 kb or interchromosomal with neither end in the blacklist.
 
 Result of steps 2 to 6 of this repo's scripts on svaba coverage, next to the earlier run
-that used fragCounter coverage (same junctions and settings):
+that used fragCounter coverage (made with `run_fragcounter.R` here) (same junctions and settings):
 
 | | svaba `--jabba` coverage | fragCounter coverage |
 |---|---|---|
