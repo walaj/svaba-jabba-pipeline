@@ -17,11 +17,11 @@ for (nm in c("jabba", "jabba.simple")) {
   td <- gTrack(tc, y.field = "cn", col = alpha("black", 0.2), name = "Cov", y1 = if (length(j$gamma) && length(j$beta)) (y1 + j$gamma) / j$beta else y1)
   jun <- j$junctions; values(jun)$col <- ifelse(values(jun)$cn > 0, "red", alpha("gray", 0.2))
   png(file.path(d, paste0(nm, ".png")), width = 2000, height = 1000)
-  plot(if (is.null(j$agtrack)) c(td, j$gtrack) else c(j$agtrack, td, j$gtrack), windows = win(j$segstats, "cn", 1), links = jun)
+  plot(if (is.null(j$agtrack)) c(td, j$gtrack) else c(j$agtrack, td, j$gtrack), windows = win(j$segstats, "cn", 1, jun), links = jun)
   dev.off()
 }
 png(file.path(d, "karyograph.rds.inputdata.png"), height = 1000, width = 1000)
 plot(c(gTrack(cv, y.field = "ratio", col = alpha("black", 0.3)), gTrack(kag$segstats, y.field = "mean", angle = 0, col = "gray10", border = alpha("black", 0.2))),
-     windows = win(kag$segstats, "mean", 0.1 * median(kag$segstats$mean, na.rm = TRUE)), links = kag$junctions, y1 = 10)
+     windows = win(kag$segstats, "mean", 0.1 * median(kag$segstats$mean, na.rm = TRUE), kag$junctions), links = kag$junctions, y1 = 10)
 dev.off()
-cat("redrawn:", d, "windows:", paste(as.character(seqnames(win(readRDS(file.path(d, "jabba.simple.rds"))$segstats, "cn", 1))), collapse = " "), "\n")
+cat("redrawn:", d, "windows:", paste(as.character(seqnames({ jj <- readRDS(file.path(d, "jabba.simple.rds")); win(jj$segstats, "cn", 1, jj$junctions) })), collapse = " "), "\n")
