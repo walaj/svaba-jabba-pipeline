@@ -108,7 +108,7 @@ pass, so weak calls never enter the model on their own:
 Rscript scripts/supp_junctions.R $W/svaba/$S.bps.sorted.dedup.txt.gz --blacklist $W/svaba/$S.cov.lowdata.bed \
     --loose $W/jabba
 scripts/03_jabba.sh $S <junctions> $W/svaba/$S.cov.rds $W/jabba_rescue --hets ... \
-    --j.supp $W/svaba/$S.supp.bps.txt.gz --iterate 3 --rescue.window 1000
+    --j.supp $W/svaba/$S.supp.bps.txt.gz --iterate 3
 ```
 
 `supp_junctions.R` needs a normal (it keeps calls with reads in the tumor and none in the
@@ -124,6 +124,12 @@ and keeps a class only down to the read threshold where chance stays under 10% o
 found (`--fdr`). The counts go to `<stem>.supp.calibration.tsv`. On HCC1954 this keeps the
 small fold-backs at 4 reads; on a tumor flooded with artefact calls it keeps nothing, and the
 second pass should be skipped. Without `--loose` every candidate is written.
+
+The script also picks the rescue window. It runs the count at 1 kb and at 3 kb and takes the
+one that leaves the most matches beyond chance: 3 kb on HCC1954, where the wider window finds
+more fold-backs at almost no cost, 1 kb on the noisier tumors. The choice is written to
+`<stem>.supp.window.txt` and `03_jabba.sh` passes it to JaBbA as `--rescue.window`; give
+`--window N` to the script, or `--rescue.window N` to `03_jabba.sh`, to set it by hand.
 
 ### SV browser site
 
