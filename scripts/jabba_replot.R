@@ -22,6 +22,6 @@ for (nm in c("jabba", "jabba.simple")) {
 }
 png(file.path(d, "karyograph.rds.inputdata.png"), height = 1000, width = 1000)
 plot(c(gTrack(cv, y.field = "ratio", col = alpha("black", 0.3)), gTrack(kag$segstats, y.field = "mean", angle = 0, col = "gray10", border = alpha("black", 0.2))),
-     windows = win(kag$segstats, "mean", 0.25 * median(kag$segstats$mean, na.rm = TRUE)), links = kag$junctions, y1 = 10)
+     windows = win(kag$segstats, "mean", 0.1 * median(kag$segstats$mean, na.rm = TRUE)), links = kag$junctions, y1 = 10)
 dev.off()
 cat("redrawn:", d, "windows:", paste(as.character(seqnames(win(readRDS(file.path(d, "jabba.simple.rds"))$segstats, "cn", 1))), collapse = " "), "\n")

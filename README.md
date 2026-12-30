@@ -26,8 +26,8 @@ from and to change:
 | Tool | Repository | Branch | Tested commit | What the branch adds to upstream |
 |---|---|---|---|---|
 | svaba | [walaj/svaba](https://github.com/walaj/svaba) | `master` | `c632bfb` | `--jabba`, `--jabba-map`, `jabba-cov`, `--jabba-hets`, `jabba-hets` |
-| JaBbA | [walaj/JaBbA](https://github.com/walaj/JaBbA) (fork of mskilab-org) | `svaba-jabba` | `d31c97a` | purity/ploidy check that crashed on R >= 4.2; allele-fraction fix in the hets-based purity/ploidy fit; summary plots limited to chromosomes 1-22, X, Y; supplementary svaba junctions read with their filtered calls |
-| gGnome | [walaj/gGnome](https://github.com/walaj/gGnome) (fork of mskilab-org) | `svaba-jabba` | `2d878cc` | reads svaba breakpoint tables as junctions (`pass.only = FALSE` for the filtered calls too); Gurobi fallback when built without CPLEX (walks, maxflow); coverage export NA check |
+| JaBbA | [walaj/JaBbA](https://github.com/walaj/JaBbA) (fork of mskilab-org) | `svaba-jabba` | `e6c1712` | purity/ploidy check that crashed on R >= 4.2; allele-fraction fix in the hets-based purity/ploidy fit; summary plots limited to chromosomes 1-22, X, Y; supplementary svaba junctions read with their filtered calls |
+| gGnome | [walaj/gGnome](https://github.com/walaj/gGnome) (fork of mskilab-org) | `svaba-jabba` | `55f1c65` | reads svaba breakpoint tables as junctions (`pass.only = FALSE` for the filtered calls too); Gurobi fallback when built without CPLEX (walks, maxflow); coverage export NA check |
 | pgv | [walaj/pgv](https://github.com/walaj/pgv) (fork of mskilab-org) | `svaba-jabba` | `ea50d7e` | viewer state kept after `#` so it works from a storage bucket; hover crash guard; remove and reset genome windows; mark chosen genes or a cancer gene set |
 
 The gGnome branch starts from upstream commit `844c35a`, not upstream's tip: that is the
